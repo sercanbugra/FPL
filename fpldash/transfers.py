@@ -12,6 +12,10 @@ Each player gets an expected-points outlook over the next HORIZON gameweeks:
     so FDR 2 → ×1.15, FDR 3 → ×1.0, FDR 4 → ×0.85
   * availability    — chance_of_playing_next_round (100% when FPL has no flag)
 
+The predicted score already carries the recent-form factor (recent_form.py), so
+players who have been blanking or not playing rank low. On top of that, only
+*active* players — getting minutes in recent weeks — are ever suggested as buys.
+
 A swap's gain is the change in squad_value(): the best formation-legal XI plus
 a captain bonus plus a lightly weighted bench, so upgrading a backup who never
 starts is worth little. Suggestions are built greedily: for every player still
@@ -32,6 +36,7 @@ import requests
 
 from .cache import get_bootstrap, compute_team_fdr
 from .ml_predictions import get_ml_predicted_scores
+from .recent_form import get_recent_form, form_of
 
 API = "https://fantasy.premierleague.com/api"
 HORIZON = 3
@@ -55,10 +60,12 @@ def _chance(e: dict) -> int:
     return int(c)
 
 
-def player_outlook(e: dict, ml_scores: dict, team_fdr: dict, teams: dict) -> dict:
+def player_outlook(e: dict, ml_scores: dict, team_fdr: dict, teams: dict,
+                   form: dict | None = None) -> dict:
+    recent = form_of(form or {}, e["id"])
     pred = ml_scores.get(e["id"])
-    if pred is None:
-        pred = float(e.get("ep_next") or e.get("form") or 0)
+    if pred is None:  # ML scores are already form-adjusted; the fallback isn't
+        pred = float(e.get("ep_next") or e.get("form") or 0) * recent["factor"]
     fdr = team_fdr.get(e["team"], 3.0)
     chance = _chance(e)
     fixture = 1 + FDR_WEIGHT * (3 - fdr)
@@ -79,6 +86,9 @@ def player_outlook(e: dict, ml_scores: dict, team_fdr: dict, teams: dict) -> dic
         "minutes": int(e.get("minutes") or 0),
         "photo": str(e.get("photo", "")).split(".")[0],
         "xpts": round(xpts, 1),
+        "active": recent["active"],
+        "recent_points": recent["points"],
+        "recent_minutes": recent["minutes"],
     }
 
 
@@ -116,10 +126,10 @@ def squad_value(players: list) -> float:
 
 
 def suggest_transfers(bootstrap: dict, picks: dict, ml_scores: dict, team_fdr: dict,
-                      n: int = 5, alternatives: int = 2) -> dict:
+                      n: int = 5, alternatives: int = 2, form: dict | None = None) -> dict:
     teams = {t["id"]: t.get("short_name", "") for t in bootstrap.get("teams", [])}
     elements = {e["id"]: e for e in bootstrap.get("elements", [])}
-    outlook = {pid: player_outlook(e, ml_scores, team_fdr, teams) for pid, e in elements.items()}
+    outlook = {pid: player_outlook(e, ml_scores, team_fdr, teams, form) for pid, e in elements.items()}
 
     squad_ids = [p["element"] for p in picks.get("picks", []) if p["element"] in elements]
     starters = {p["element"] for p in picks.get("picks", []) if p.get("position", 99) <= 11}
@@ -131,7 +141,8 @@ def suggest_transfers(bootstrap: dict, picks: dict, ml_scores: dict, team_fdr: d
     played_gws = sum(1 for ev in bootstrap.get("events", []) if ev.get("finished"))
     min_minutes = MIN_MINUTES_SHARE * 90 * max(1, played_gws)
     pool = [o for pid, o in outlook.items()
-            if pid not in squad_ids and o["chance"] >= MIN_CHANCE and o["minutes"] >= min_minutes]
+            if pid not in squad_ids and o["active"]
+            and o["chance"] >= MIN_CHANCE and o["minutes"] >= min_minutes]
 
     pool.sort(key=lambda c: (-c["xpts"], c["price"]))
 
@@ -206,7 +217,8 @@ def get_transfer_suggestions(manager_id: str, n: int = 5) -> dict:
     r.raise_for_status()
     picks = r.json()
     result = suggest_transfers(bootstrap, picks, get_ml_predicted_scores(),
-                               compute_team_fdr(bootstrap, n_gws=HORIZON), n=n)
+                               compute_team_fdr(bootstrap, n_gws=HORIZON), n=n,
+                               form=get_recent_form())
     result["gameweek"] = gw
     result["next_gameweek"] = next((e["id"] for e in events if e.get("is_next")), None)
     return result

@@ -2025,3 +2025,14 @@ div.dataTables_wrapper .dataTables_paginate .paginate_button:hover {
   .sidebar    { flex: 0 0 180px; }
   .right-rail { flex: 0 0 220px; }
 }
+
+/* ── Recent-form strip (Transfers / Squad Builder) ─────────── */
+.form-strip { display: inline-flex; gap: 2px; vertical-align: middle; }
+.fs-chip {
+  min-width: 18px; padding: 0 3px; border-radius: 3px;
+  font-size: 10px; font-weight: 700; line-height: 15px; text-align: center;
+}
+.fs-blank { background: #fee2e2; color: #b91c1c; }
+.fs-ok    { background: #f1f5f9; color: var(--text); }
+.fs-good  { background: #dcfce7; color: #15803d; }
+.fs-cameo { opacity: .45; }

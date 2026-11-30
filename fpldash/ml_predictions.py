@@ -23,6 +23,9 @@ prediction acts as a "regularised estimate" of true quality:
   * Players underperforming their expected stats (low PPG vs high xG)
     will receive a higher predicted score → expect improvement.
 
+Recent form then scales each score (recent_form.py): players who scored 0 or
+less, or didn't play, in the last few gameweeks lose up to 60% of their score.
+
 Predictions are cached for 30 minutes alongside the bootstrap data.
 """
 
@@ -38,6 +41,7 @@ from sklearn.preprocessing import StandardScaler
 from xgboost import XGBRegressor
 
 from .cache import get_bootstrap
+from .recent_form import get_recent_form, apply_form
 
 _lock = threading.Lock()
 _cache: dict = {}
@@ -70,7 +74,7 @@ def get_ml_predicted_scores() -> dict:
         if entry and (time.time() - entry["ts"]) < _TTL:
             return entry["data"]
 
-    result = _train_and_predict()
+    result = apply_form(_train_and_predict(), get_recent_form())
 
     with _lock:
         _cache["scores"] = {"ts": time.time(), "data": result}

@@ -146,12 +146,13 @@ class SquadBuilderTests(TestCase):
         with sb._lock:
             sb._cache.clear()
 
-    def _build(self, budget=100.0):
+    def _build(self, budget=100.0, form=None):
         from fpldash import squad_builder as sb
         bootstrap = _synthetic_bootstrap()
         with patch("fpldash.squad_builder.get_bootstrap", return_value=bootstrap), \
              patch("fpldash.squad_builder.compute_team_fdr", return_value={t: 3.0 for t in range(1, 7)}), \
-             patch("fpldash.squad_builder.get_ml_predicted_scores", return_value={}):
+             patch("fpldash.squad_builder.get_ml_predicted_scores", return_value={}), \
+             patch("fpldash.squad_builder.get_recent_form", return_value=form or {}):
             return sb.build_squads(budget=budget)
 
     def test_squads_are_budget_and_position_legal(self):
@@ -188,10 +189,23 @@ class SquadBuilderTests(TestCase):
         bootstrap = _synthetic_bootstrap()
         with patch("fpldash.squad_builder.get_bootstrap", return_value=bootstrap) as mock_bs, \
              patch("fpldash.squad_builder.compute_team_fdr", return_value={t: 3.0 for t in range(1, 7)}), \
-             patch("fpldash.squad_builder.get_ml_predicted_scores", return_value={}):
+             patch("fpldash.squad_builder.get_ml_predicted_scores", return_value={}), \
+             patch("fpldash.squad_builder.get_recent_form", return_value={}):
             sb.build_squads(budget=100.0)
             sb.build_squads(budget=100.0)
         self.assertEqual(mock_bs.call_count, 1)
+
+    def test_inactive_players_are_left_out(self):
+        bootstrap = _synthetic_bootstrap()
+        benched = {e["id"]: {"factor": 0.4, "active": False, "points": [0, 0, 0, 0],
+                             "minutes": [0, 0, 0, 0], "blanks": 4}
+                   for e in bootstrap["elements"] if e["id"] % 4 == 0}
+        result = self._build(form=benched)
+        self.assertGreater(len(result["squads"]), 0)
+        for squad in result["squads"]:
+            ids = {p["id"] for grp in squad["starters"].values() for p in grp}
+            ids |= {p["id"] for p in squad["bench"]}
+            self.assertFalse(ids & set(benched))
 
 
 class SquadBuilderViewTests(TestCase):
@@ -532,3 +546,73 @@ class TransferTests(TestCase):
             resp = Client().get("/api/transfers", {"id": "123"})
         mock_get.assert_called_once_with("123")
         self.assertEqual(resp.json(), canned)
+
+
+class RecentFormTests(TestCase):
+    def _form(self, rows, team_played=None):
+        """rows: [(minutes, points)] oldest first, for player 1 of team 1, GWs 1..n."""
+        from fpldash.recent_form import compute_form
+        live = {gw: {1: r} for gw, r in enumerate(rows, start=1)}
+        played = {gw: ({1} if team_played is None or gw in team_played else set()) for gw in live}
+        return compute_form(live, played, {1: 1})[1]
+
+    def test_regular_scorer_is_untouched(self):
+        f = self._form([(90, 6), (90, 2), (90, 8), (85, 3)])
+        self.assertEqual(f["factor"], 1.0)
+        self.assertTrue(f["active"])
+        self.assertEqual(f["points"], [6, 2, 8, 3])
+
+    def test_blanks_lower_the_factor_most_when_recent(self):
+        from fpldash.recent_form import BLANK_PENALTY
+        all_blank = self._form([(90, 0), (90, 0), (90, -1), (90, 0)])
+        self.assertAlmostEqual(all_blank["factor"], round(1 - BLANK_PENALTY, 3))
+        recent_blank = self._form([(90, 5), (90, 5), (90, 5), (90, 0)])
+        old_blank = self._form([(90, 0), (90, 5), (90, 5), (90, 5)])
+        self.assertLess(recent_blank["factor"], old_blank["factor"])
+        self.assertLess(old_blank["factor"], 1.0)
+        self.assertEqual(recent_blank["blanks"], 1)
+
+    def test_not_playing_makes_a_player_inactive(self):
+        dropped = self._form([(90, 6), (90, 5), (0, 0), (0, 0)])
+        self.assertFalse(dropped["active"])
+        self.assertLess(dropped["factor"], 0.7)
+        rested_once = self._form([(90, 6), (90, 5), (0, 0), (90, 2)])
+        self.assertTrue(rested_once["active"])
+        back = self._form([(0, 0), (0, 0), (0, 0), (90, 2)])
+        self.assertTrue(back["active"])  # 60+ minutes in the latest match
+        absent = self._form([(0, 0)] * 4)
+        self.assertAlmostEqual(absent["factor"], 0.16)
+
+    def test_late_sub_cameos_count_against_a_player(self):
+        cameo = self._form([(2, 1), (7, 1), (63, 13), (19, 1)])
+        self.assertFalse(cameo["active"])   # only one real appearance in the last 3
+        self.assertLess(cameo["factor"], 0.8)
+
+    def test_team_blank_gameweeks_are_skipped(self):
+        f = self._form([(90, 6), (0, 0), (90, 5)], team_played={1, 3})
+        self.assertEqual(f["points"], [6, 5])
+        self.assertEqual(f["factor"], 1.0)
+        self.assertTrue(f["active"])
+
+    def test_finished_gameweeks_use_fixtures(self):
+        from fpldash.recent_form import finished_gameweeks
+        bootstrap = {"events": [{"id": 1, "finished": True}, {"id": 2, "finished": False},
+                                {"id": 3, "finished": False}]}
+        fixtures = [{"event": 2, "finished": False, "finished_provisional": True},
+                    {"event": 3, "finished": True}, {"event": 3, "finished": False}]
+        self.assertEqual(finished_gameweeks(bootstrap, fixtures), [1, 2])
+
+    def test_apply_form_scales_scores(self):
+        from fpldash.recent_form import apply_form
+        form = {1: {"factor": 0.5, "active": True}}
+        self.assertEqual(apply_form({1: 4.0, 2: 3.0}, form), {1: 2.0, 2: 3.0})
+
+    def test_transfers_never_buy_inactive_players(self):
+        from fpldash.transfers import suggest_transfers
+        bootstrap, picks, preds = _transfer_fixture()
+        form = {102: {"factor": 1.0, "active": False, "points": [], "minutes": [], "blanks": 0}}
+        result = suggest_transfers(bootstrap, picks, preds, {}, n=5, form=form)
+        bought = [s["in"]["id"] for s in result["suggestions"]]
+        alts = [a["id"] for s in result["suggestions"] for a in s["alternatives"]]
+        self.assertNotIn(102, bought + alts)
+        self.assertTrue(bought)

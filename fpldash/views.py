@@ -15,6 +15,7 @@ from .league import compute_league_table, get_gameweek_fixtures
 from .mini_league import get_mini_league, get_global_captaincy
 from .transfers import get_transfer_suggestions
 from .ml_predictions import get_ml_predicted_scores
+from .recent_form import get_recent_form, form_of
 from .squad_builder import build_squads
 
 TEAM_ID = os.getenv("FPL_TEAM_ID", "5521358")
@@ -130,11 +131,12 @@ def api_suggestions(request):
 
         team_fdr = compute_team_fdr(data, n_gws=3)
         ml_scores = get_ml_predicted_scores()
+        form_data = get_recent_form()
 
         scored = []
         for e in elements:
             price = e.get("now_cost", 0) / 10.0
-            if price <= 0:
+            if price <= 0 or not form_of(form_data, e["id"])["active"]:
                 continue
             form = float(e.get("form") or 0)
             ppg = float(e.get("points_per_game") or 0)

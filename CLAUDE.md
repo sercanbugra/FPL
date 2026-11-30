@@ -63,8 +63,14 @@ so cold starts refetch everything.
 3. `fpldash/ml_predictions.py` trains a 4-model ensemble (Ridge, RandomForest,
    GradientBoosting, XGBoost) on all current-season players' per-90 underlying stats
    (xG, xA, influence, creativity, threat, etc.) against `points_per_game`. It retrains
-   each time its cache expires and returns `{player_id: predicted_score}`. This
-   ensemble average is the single source of truth for "Predicted Score". `forecast.py`,
+   each time its cache expires and returns `{player_id: predicted_score}`. The
+   ensemble average is then scaled by `fpldash/recent_form.py`. That module reads
+   `event/{gw}/live/` for the last 4 finished GWs (cached permanently) and builds a
+   per-player `factor`: weeks on ≤0 points and low recent minutes cut the score by up to
+   ×0.16, weighted toward the latest GW. It also sets an `active` flag (30+ minutes in 2
+   of the team's last 3 matches, or 60+ in the latest). Transfers, Squad Builder and
+   Smart Picks never suggest inactive players. Team blank GWs are skipped. The
+   form-adjusted score is the single source of truth for "Predicted Score". `forecast.py`,
    `/api/suggestions` and `squad_builder.py` all consume it, so don't add a parallel
    heuristic.
 4. `fpldash/squad_builder.py` formulates 15-man squad selection as an integer program
@@ -134,7 +140,7 @@ so cold starts refetch everything.
 
 Because nothing is persisted, correctness work is almost always about the
 transform/scoring logic (`fpl_data.py`, `forecast.py`, `ml_predictions.py`,
-`squad_builder.py`, `transfers.py`, `league.py`, `mini_league.py`) or about cache TTL/threading.
+`squad_builder.py`, `transfers.py`, `recent_form.py`, `league.py`, `mini_league.py`) or about cache TTL/threading.
 `fpldash/tests.py` covers these with no real network calls. It has a page smoke test,
 cache tests with `requests.get` mocked, ILP squad-legality tests against a small
 synthetic bootstrap fixture, and tests for the pure league/mini-league builders against

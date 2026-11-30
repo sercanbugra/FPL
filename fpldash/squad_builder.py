@@ -39,6 +39,7 @@ import pulp
 
 from .cache import get_bootstrap, compute_team_fdr
 from .ml_predictions import get_ml_predicted_scores
+from .recent_form import get_recent_form, form_of
 
 SQUAD_SIZE = 15
 POSITION_QUOTAS = {1: 2, 2: 5, 3: 5, 4: 3}  # GK, DEF, MID, FWD
@@ -116,6 +117,7 @@ def _player_pool(budget: float) -> list:
     teams = {t["id"]: t["name"] for t in data["teams"]}
     team_fdr = compute_team_fdr(data, n_gws=3)
     ml_scores = get_ml_predicted_scores()
+    form = get_recent_form()
 
     pool = []
     for e in elements:
@@ -129,6 +131,10 @@ def _player_pool(budget: float) -> list:
         cop = e.get("chance_of_playing_next_round")
         if cop is not None and cop == 0:
             continue
+        # Skip players who haven't been getting minutes lately
+        recent = form_of(form, e["id"])
+        if not recent["active"]:
+            continue
 
         ml = ml_scores.get(e["id"])
         if ml:
@@ -136,6 +142,7 @@ def _player_pool(budget: float) -> list:
         else:
             # Cold start (preseason / GW0): fall back to FPL's own forward estimate
             predicted = float(e.get("ep_next") or e.get("ep_this") or e.get("points_per_game") or 0)
+            predicted *= recent["factor"]  # ML scores already carry it
 
         photo_slug = str(e.get("photo", "")).split(".")[0]
         pool.append({
@@ -150,6 +157,8 @@ def _player_pool(budget: float) -> list:
             "predicted": round(predicted, 2),
             "ownership": float(e.get("selected_by_percent") or 0),
             "fdr": team_fdr.get(e.get("team"), 3.0),
+            "recent_points": recent["points"],
+            "recent_minutes": recent["minutes"],
             "photo": (
                 f"https://resources.premierleague.com/premierleague/photos/players/250x250/p{photo_slug}.png"
                 if photo_slug else None

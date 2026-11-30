@@ -27,13 +27,19 @@
     return `<span class="tx-flag" title="${esc(p.news)}">${p.chance}%</span>`;
   }
 
+  function inactiveTag(p) {
+    return p.active === false
+      ? '<span class="tx-flag" title="Hardly played in recent gameweeks">not playing</span>' : '';
+  }
+
   function playerSide(p, kind) {
     return `
       <div class="tx-player ${kind}">
         <img src="${photo(p)}" alt="" onerror="this.src='${FALLBACK_PHOTO}'">
         <div class="tx-pinfo">
-          <div class="tx-pname">${esc(p.name)} ${chanceTag(p)}</div>
+          <div class="tx-pname">${esc(p.name)} ${chanceTag(p)} ${inactiveTag(p)}</div>
           <div class="tx-psub">${posBadge(p.position)} ${esc(p.team)} · £${p.price.toFixed(1)}m</div>
+          <div class="tx-psub">Last GWs ${formStrip(p.recent_points, p.recent_minutes)}</div>
           <div class="tx-pstats">
             <span title="ML predicted points per game">Pred <b>${p.pred.toFixed(2)}</b></span>
             <span title="Average fixture difficulty, next 3 GWs">FDR ${fdrBadge(p.fdr)}</span>
@@ -76,18 +82,19 @@
   function squadTable(squad) {
     const rows = [...squad].sort((a, b) => a.xpts - b.xpts).map(p => `
       <tr class="${p.starter ? '' : 'bench'}">
-        <td>${esc(p.name)} ${chanceTag(p)}</td>
+        <td>${esc(p.name)} ${chanceTag(p)} ${inactiveTag(p)}</td>
         <td>${posBadge(p.position)}</td>
         <td>${esc(p.team)}</td>
         <td>£${p.price.toFixed(1)}m</td>
         <td>${p.pred.toFixed(2)}</td>
         <td>${fdrBadge(p.fdr)}</td>
+        <td>${formStrip(p.recent_points, p.recent_minutes)}</td>
         <td><b>${p.xpts.toFixed(1)}</b></td>
         <td>${p.starter ? 'XI' : 'Bench'}</td>
       </tr>`).join('');
     return `
       <table class="tx-squad">
-        <thead><tr><th>Player</th><th>Pos</th><th>Club</th><th>Price</th><th>Pred</th><th>FDR</th><th>xPts</th><th></th></tr></thead>
+        <thead><tr><th>Player</th><th>Pos</th><th>Club</th><th>Price</th><th>Pred</th><th>FDR</th><th>Last GWs</th><th>xPts</th><th></th></tr></thead>
         <tbody>${rows}</tbody>
       </table>`;
   }
@@ -118,6 +125,8 @@
         <div class="tx-method">
           <b>How it works.</b> Every player gets <i>xPts</i> for the next ${data.horizon} GWs:
           ML predicted score × fixture factor (FDR 2 → ×1.15, FDR 4 → ×0.85) × chance of playing.
+          The predicted score is cut for recent form: weeks on 0 points or less and weeks without
+          real minutes lower it (most for the latest weeks), and players who aren't playing now are never suggested.
           A swap's gain is the change in your best starting XI plus captain, so upgrading a bench
           player only counts if he'd start. Replacements must fit your bank, the 3-per-club rule,
           and have played regularly. Prices are current prices; your real selling price may be a little lower.
