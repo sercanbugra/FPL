@@ -19,7 +19,8 @@ python manage.py collectstatic --noinput                      # bundles static a
 
 CI (`.github/workflows/ci.yml`, Python 3.11) runs `manage.py check --deploy` and
 `manage.py test` with `DEBUG=False` on pushes to `main`, `feature/**`, `fix/**` and on
-PRs to `main`. Keep both green.
+PRs to `main`. Keep both green. Locally, `check --deploy` fails with W009 unless
+`SECRET_KEY` is a long random value, so a short dummy key is only good for `test`.
 
 Config comes from env vars, loaded from `.env` via `python-dotenv`:
 `SECRET_KEY`, `DEBUG`, `ALLOWED_HOSTS` (comma-separated), `FPL_TEAM_ID`
@@ -64,37 +65,45 @@ so cold starts refetch everything.
 3. `fpldash/ml_predictions.py` trains a 4-model ensemble (Ridge, RandomForest,
    GradientBoosting, XGBoost) on all current-season players' per-90 underlying stats
    (xG, xA, influence, creativity, threat, etc.) against `points_per_game`. It retrains
-   each time its cache expires and returns `{player_id: predicted_score}`. The
-   ensemble average is then scaled by `fpldash/recent_form.py`. That module reads
-   `event/{gw}/live/` for the last 4 finished GWs (cached permanently) and builds a
-   per-player `factor`: weeks on ≤0 points and low recent minutes cut the score by up to
-   ×0.16, weighted toward the latest GW. It also sets an `active` flag (30+ minutes in 2
-   of the team's last 3 matches, or 60+ in the latest). Transfers, Squad Builder and
-   Smart Picks never suggest inactive players. Team blank GWs are skipped. The
-   form-adjusted score is the single source of truth for "Predicted Score". `forecast.py`,
-   `/api/suggestions` and `squad_builder.py` all consume it, so don't add a parallel
-   heuristic.
-4. `fpldash/squad_builder.py` formulates 15-man squad selection as an integer program
+   each time its cache expires and returns `{player_id: predicted_score}`, already
+   scaled by recent form (step 4). This form-adjusted score is the single source of truth
+   for "Predicted Score". `forecast.py`, `/api/suggestions`, `squad_builder.py` and
+   `transfers.py` all consume it, so don't add a parallel heuristic.
+4. `fpldash/recent_form.py` reads `event/{gw}/live/` for the last 4 finished GWs through
+   `cache.get_event_live()`. That cache is permanent once a GW's fixtures are all
+   finished. The module returns per-player `factor` and `active` values:
+   - `factor`: weeks on ≤0 points and low recent minutes cut the score by up to ×0.16,
+     weighted toward the latest GW. Team blank GWs are skipped.
+   - `active`: 30+ minutes in 2 of the team's last 3 matches, or 60+ in the latest.
+     Transfers, Squad Builder and Smart Picks never suggest inactive players.
+
+   `get_recent_form()` returns `{}` on any error or before 2 GWs are finished, and
+   callers then treat everyone as neutral via `form_of()`.
+5. `fpldash/squad_builder.py` formulates 15-man squad selection as an integer program
    (PuLP + bundled CBC). The constraints are 2-5-5-3 position quotas, the budget, and a
    3-per-club cap. It also jointly picks the best formation-legal starting XI. It solves
    once per entry in `STRATEGIES` (different quality/value weightings) to get genuinely
    different squads instead of near-duplicates. Results are cached per budget. If
    `ml_predictions` can't train yet (pre-GW1, returns `{}`), it falls back to the FPL
    API's own estimate (`ep_next` → `ep_this` → last season's PPG).
-5. `fpldash/league.py` holds pure functions over the cached bootstrap/fixtures payloads.
+6. `fpldash/league.py` holds pure functions over the cached bootstrap/fixtures payloads.
    They build the Premier League table, computed from the final scores in FPL fixtures,
    and per-gameweek fixture lists. "This week's" gameweek is the current GW until all
    of its matches are played, then the next one. FPL's event `finished` flag lags behind
    bonus processing, so it isn't used for this. Live scores are only as fresh as the
    30-min fixtures cache.
-   `fpldash/score_predictor.py` (`/api/predictions`) predicts scores with a Poisson
-   model. A team's attack and defence come from its players' summed xG per match, read
-   from `event/{gw}/live/` via `cache.get_event_live()`, which is permanent once a GW is
-   finished and shared with `recent_form.py`. These are blended with real goals and
-   time-decayed. Every played GW is backtested using only earlier weeks. The last 3 GWs
-   then calibrate the xG weight, the home/away goal scales and a draw margin. Upcoming
-   fixtures use the calibrated model, and the next GW also discounts injured attackers.
-6. `fpldash/mini_league.py` builds the Mini League report for a classic league:
+7. `fpldash/score_predictor.py` (`/api/predictions`) predicts match scores for the
+   Table & Fixtures tab with a Poisson model.
+   - Inputs: a team's attack and defence come from its players' summed xG per match
+     (`get_event_live()` again), blended with real goals and time-decayed.
+   - Backtest: every played GW is predicted from earlier weeks only.
+   - Calibration: the last 3 GWs set the xG weight, the home/away goal scales and a draw
+     margin.
+   - Forecast: upcoming fixtures use the calibrated model, and the next GW also
+     discounts injured attackers.
+   - Output: `past` holds the out-of-sample predictions for played matches, `upcoming`
+     the forecasts. Both are keyed by fixture id.
+8. `fpldash/mini_league.py` builds the Mini League report for a classic league:
    standings, then for every manager `entry/{id}/history/` and the captain from
    `entry/{id}/event/{gw}/picks/` for every GW, scored with `event/{gw}/live/`. That's
    roughly managers × GWs requests (capped at `MAX_MANAGERS`), fetched in parallel.
@@ -107,13 +116,19 @@ so cold starts refetch everything.
    takes ~30–45 s. It runs once per GW in a background thread (picks lock at the
    deadline), and the endpoint returns `{"status": "pending"}` until it's done, so the
    frontend polls.
-   `fpldash/h2h.py` (`/api/h2h?id=&entry=`) adds the head-to-head section. It reads the
-   H2H league standings plus every page of `leagues-h2h-matches`, which holds the whole
-   season's fixtures; a match counts once FPL has set its win/draw/loss flags. The pure
-   `build_h2h` derives points against, form, streaks, "luck" (real wins minus all-play
-   wins), five headline stat cards, the latest GW's results and the manager's next
-   opponent.
-7. `fpldash/transfers.py` suggests up to 5 transfers for a manager (`/api/transfers?id=`).
+9. `fpldash/h2h.py` (`/api/h2h?id=&entry=`) feeds the Mini League tab's head-to-head
+   section. It reuses `mini_league._get_json` to read two things:
+   - the H2H league standings
+   - every page of `leagues-h2h-matches`, which holds the whole season's fixtures. A match
+     counts as played once FPL sets its win/draw/loss flags.
+
+   The pure `build_h2h` derives:
+   - points against, form and streaks
+   - "luck": real wins minus all-play wins
+   - five headline stat cards
+   - the latest GW's results
+   - the manager's next opponent
+10. `fpldash/transfers.py` suggests up to 5 transfers for a manager (`/api/transfers?id=`).
    Each player's xPts over the next 3 GWs is ML predicted score × FDR factor ×
    chance of playing. A swap's gain is the change in `squad_value()`: the best
    formation-legal XI, plus the captain, plus the bench at 0.1 weight. Swaps are
@@ -121,7 +136,7 @@ so cold starts refetch everything.
    Each swap is priced against the current bank only, and incoming players need
    regular minutes. The public API has no selling prices, so budgets use current
    prices.
-8. `fpldash/views.py` is kept thin. Each `api_*` view builds data via the modules above
+11. `fpldash/views.py` is kept thin. Each `api_*` view builds data via the modules above
    and returns `JsonResponse`. Business logic beyond request parsing and error wrapping
    doesn't belong here. A few views call the FPL API directly and are **uncached**:
    - `/api/myteam` (optional `?id=` for any manager, default `FPL_TEAM_ID`) calls
@@ -130,7 +145,7 @@ so cold starts refetch everything.
    - `/api/pricechanges` tries three sources in order: official X API (needs the
      token), Nitter RSS mirrors, then a Twitter syndication endpoint scrape.
      `/api/pricechanges_fpl` instead derives changes from bootstrap `cost_change_event`.
-9. The frontend is a single page: `fpldash/templates/fpldash/index.html` (markup plus
+12. The frontend is a single page: `fpldash/templates/fpldash/index.html` (markup plus
    most of the JS inline), `static/fpldash/polygon.js`, `static/fpldash/mini_league.js`,
    `static/fpldash/transfers.js` and `static/fpldash/style.css`. It uses jQuery, DataTables, Bootstrap 5 and Chart.js
    via CDN, with no build step. A left **My Squad** sidebar (team-ID input, resizable)
@@ -155,11 +170,20 @@ so cold starts refetch everything.
 
 Because nothing is persisted, correctness work is almost always about the
 transform/scoring logic (`fpl_data.py`, `forecast.py`, `ml_predictions.py`,
-`squad_builder.py`, `transfers.py`, `recent_form.py`, `league.py`, `score_predictor.py`, `mini_league.py`) or about cache TTL/threading.
-`fpldash/tests.py` covers these with no real network calls. It has a page smoke test,
-cache tests with `requests.get` mocked, ILP squad-legality tests against a small
-synthetic bootstrap fixture, and tests for the pure league/mini-league builders against
-hand-built payloads. Views are tested with the builder function patched at
-`fpldash.views.<name>`. `DEBUG` defaults to `False`, which turns on `SECURE_SSL_REDIRECT`,
+`squad_builder.py`, `transfers.py`, `recent_form.py`, `league.py`, `score_predictor.py`,
+`mini_league.py`, `h2h.py`) or about cache TTL/threading. Most of these modules split a
+pure builder that takes payloads (`build_*`, `compute_*`, `suggest_transfers`,
+`predict`) from a thin `get_*` that fetches.
+
+`fpldash/tests.py` covers this logic with no real network calls:
+- a page smoke test
+- cache tests with `requests.get` mocked
+- ILP squad-legality tests against a small synthetic bootstrap fixture
+- tests for the pure builders against hand-built payloads
+
+Views are tested with the builder function patched at `fpldash.views.<name>`.
+Patch `get_recent_form` wherever the code under test calls it, e.g.
+`fpldash.squad_builder.get_recent_form`. It swallows errors, so a missing patch won't
+fail the test, but it silently hits the real FPL API. `DEBUG` defaults to `False`, which turns on `SECURE_SSL_REDIRECT`,
 so view tests need `@override_settings(SECURE_SSL_REDIRECT=False)` or the test client
 only gets a 301. There are no JS tests.
