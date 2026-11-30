@@ -41,6 +41,31 @@ def get_bootstrap():
     )
 
 
+def get_event_live(gw: int) -> dict:
+    """
+    Every player's stats for one gameweek (`event/{gw}/live/`). Once all of the
+    GW's fixtures are finished the payload never changes, so it is kept for the
+    life of the process; an in-progress GW uses the normal TTL.
+    """
+    key = f"live:{gw}"
+    with _lock:
+        entry = _store.get(key)
+        if entry and entry.get("permanent"):
+            return entry["data"]
+    try:
+        gw_fixtures = [f for f in get_fixtures() if f.get("event") == gw]
+        done = bool(gw_fixtures) and all(
+            f.get("finished") or f.get("finished_provisional") for f in gw_fixtures)
+    except Exception:
+        done = False
+    if not done:
+        return _get_cached(key, f"https://fantasy.premierleague.com/api/event/{gw}/live/")
+    data = _fetch(f"https://fantasy.premierleague.com/api/event/{gw}/live/")
+    with _lock:
+        _store[key] = {"data": data, "ts": time.time(), "permanent": True}
+    return data
+
+
 def get_fixtures():
     """Return cached FPL fixtures JSON."""
     return _get_cached(

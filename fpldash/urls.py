@@ -10,6 +10,7 @@ urlpatterns = [
     path("api/squad-builder", views.api_squad_builder, name="api_squad_builder"),
     path("api/table", views.api_table, name="api_table"),
     path("api/fixtures", views.api_fixtures, name="api_fixtures"),
+    path("api/predictions", views.api_predictions, name="api_predictions"),
     path("api/mini-league", views.api_mini_league, name="api_mini_league"),
     path("api/captaincy", views.api_captaincy, name="api_captaincy"),
     path("api/transfers", views.api_transfers, name="api_transfers"),

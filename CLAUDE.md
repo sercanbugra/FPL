@@ -86,6 +86,13 @@ so cold starts refetch everything.
    of its matches are played, then the next one. FPL's event `finished` flag lags behind
    bonus processing, so it isn't used for this. Live scores are only as fresh as the
    30-min fixtures cache.
+   `fpldash/score_predictor.py` (`/api/predictions`) predicts scores with a Poisson
+   model. A team's attack and defence come from its players' summed xG per match, read
+   from `event/{gw}/live/` via `cache.get_event_live()`, which is permanent once a GW is
+   finished and shared with `recent_form.py`. These are blended with real goals and
+   time-decayed. Every played GW is backtested using only earlier weeks. The last 3 GWs
+   then calibrate the xG weight, the home/away goal scales and a draw margin. Upcoming
+   fixtures use the calibrated model, and the next GW also discounts injured attackers.
 6. `fpldash/mini_league.py` builds the Mini League report for a classic league:
    standings, then for every manager `entry/{id}/history/` and the captain from
    `entry/{id}/event/{gw}/picks/` for every GW, scored with `event/{gw}/live/`. That's
@@ -127,7 +134,8 @@ so cold starts refetch everything.
      with no hardcoded whitelist, and per-metric min→max axes
    - Squad Builder (`/api/squad-builder`)
    - Transfers (`/api/transfers`, for the team ID saved in My Squad)
-   - Table & Fixtures (`/api/table` beside `/api/fixtures?gw=`)
+   - Table & Fixtures (`/api/table` beside `/api/fixtures?gw=`, with `/api/predictions`
+     laid over each fixture)
    - Mini League (`/api/mini-league` plus `/api/captaincy`), an animated report
 
    A right rail (Price Changes / Smart Picks) shows only alongside Player Stats. Tabs
@@ -140,7 +148,7 @@ so cold starts refetch everything.
 
 Because nothing is persisted, correctness work is almost always about the
 transform/scoring logic (`fpl_data.py`, `forecast.py`, `ml_predictions.py`,
-`squad_builder.py`, `transfers.py`, `recent_form.py`, `league.py`, `mini_league.py`) or about cache TTL/threading.
+`squad_builder.py`, `transfers.py`, `recent_form.py`, `league.py`, `score_predictor.py`, `mini_league.py`) or about cache TTL/threading.
 `fpldash/tests.py` covers these with no real network calls. It has a page smoke test,
 cache tests with `requests.get` mocked, ILP squad-legality tests against a small
 synthetic bootstrap fixture, and tests for the pure league/mini-league builders against

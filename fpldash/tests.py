@@ -616,3 +616,83 @@ class RecentFormTests(TestCase):
         alts = [a["id"] for s in result["suggestions"] for a in s["alternatives"]]
         self.assertNotIn(102, bought + alts)
         self.assertTrue(bought)
+
+
+class ScorePredictorTests(TestCase):
+    @staticmethod
+    def _games(n_gws=6, home_bonus=0):
+        """Team 1 dominates (3 xG/goals a match), teams 2-4 are average (1)."""
+        from itertools import permutations
+        games, fid = [], 0
+        pairs = list(permutations([1, 2, 3, 4], 2))
+        for gw in range(1, n_gws + 1):
+            for h, a in pairs[(gw - 1) * 2 % len(pairs):][:2] or pairs[:2]:
+                fid += 1
+                hg = (3 if h == 1 else 1) + home_bonus
+                ag = 3 if a == 1 else 1
+                games.append({"id": fid, "gw": gw, "home": h, "away": a,
+                              "hg": hg, "ag": ag, "hxg": hg, "axg": ag})
+        return games
+
+    def test_match_xg_sums_players_per_side_and_splits_double_gws(self):
+        from fpldash.score_predictor import match_xg
+        fixtures = [{"id": 1, "team_h": 1, "team_a": 2}, {"id": 2, "team_h": 3, "team_a": 1}]
+
+        def el(pid, xg, fx, minutes=90):
+            return {"id": pid, "stats": {"minutes": minutes, "expected_goals": str(xg)},
+                    "explain": [{"fixture": f} for f in fx]}
+        live = {5: {"elements": [el(10, 0.8, [1]), el(11, 0.4, [1]), el(20, 0.5, [1]),
+                                 el(12, 1.0, [1, 2]),          # double GW: half each
+                                 el(13, 2.0, [1], minutes=0),  # didn't play
+                                 el(99, 0.7, [1])]}}           # now at a club not in the fixture
+        xg = match_xg(live, fixtures, {10: 1, 11: 1, 12: 1, 13: 1, 20: 2, 99: 4})
+        self.assertAlmostEqual(xg[1][0], 0.8 + 0.4 + 0.5)
+        self.assertAlmostEqual(xg[1][1], 0.5)
+        self.assertAlmostEqual(xg[2][1], 0.5)
+
+    def test_fit_uses_only_earlier_weeks_and_ranks_strong_team_first(self):
+        from fpldash.score_predictor import fit
+        games = self._games()
+        model = fit(games, before_gw=4)
+        self.assertGreater(model["teams"][1]["att"], model["teams"][2]["att"])
+        future = [dict(g, hg=9, hxg=9) for g in games if g["gw"] >= 4]
+        self.assertEqual(fit([g for g in games if g["gw"] < 4] + future, 4), model)
+
+    def test_outcome_is_consistent(self):
+        from fpldash.score_predictor import outcome
+        o = outcome(2.4, 0.6)
+        self.assertAlmostEqual(o["p_home"] + o["p_draw"] + o["p_away"], 1.0, places=2)
+        self.assertEqual(o["result"], "H")
+        self.assertGreater(o["home_goals"], o["away_goals"])
+        level = outcome(1.3, 1.2, draw_margin=0.1)
+        self.assertEqual(level["result"], "D")
+        self.assertEqual(level["home_goals"], level["away_goals"])
+
+    def test_calibration_learns_extra_home_goals(self):
+        from fpldash.score_predictor import calibrate
+        cal = calibrate(self._games(n_gws=8, home_bonus=1), [6, 7, 8])
+        self.assertGreater(cal["k_home"], 1.0)
+        self.assertEqual(cal["before"]["matches"], cal["after"]["matches"])
+        self.assertIn(cal["alpha"], (0.0, 0.25, 0.5, 0.7, 0.85, 1.0))
+
+    def test_availability_discounts_missing_attackers(self):
+        from fpldash.score_predictor import availability, AVAIL_WEIGHT
+        boot = {"elements": [
+            {"team": 1, "web_name": "Star", "expected_goals": "6", "expected_assists": "2",
+             "chance_of_playing_next_round": 0, "status": "i"},
+            {"team": 1, "web_name": "Other", "expected_goals": "4", "expected_assists": "0",
+             "chance_of_playing_next_round": None, "status": "a"},
+            {"team": 2, "web_name": "Fit", "expected_goals": "3", "expected_assists": "1",
+             "chance_of_playing_next_round": None, "status": "a"},
+        ]}
+        av = availability(boot)
+        self.assertAlmostEqual(av[1][0], round(1 - AVAIL_WEIGHT * 8 / 12, 3))
+        self.assertEqual(av[1][1], ["Star"])
+        self.assertEqual(av[2], (1.0, []))
+
+    @override_settings(SECURE_SSL_REDIRECT=False)
+    def test_api_predictions(self):
+        canned = {"backtest": {}, "calibration": {}, "past": {}, "upcoming": {}}
+        with patch("fpldash.views.get_predictions", return_value=canned):
+            resp = Client().get("/api/predictions")
+        self.assertEqual(resp.json(), canned)

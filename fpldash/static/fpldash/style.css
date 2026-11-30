@@ -1205,11 +1205,11 @@ div.dataTables_wrapper .dataTables_paginate .paginate_button:hover {
   align-items: center;
   gap: 10px;
   padding: 9px 12px;
-  border-bottom: 1px solid var(--border);
   font-size: 0.82rem;
   color: var(--text);
 }
-.fx-row:last-child { border-bottom: none; }
+.fx-match { border-bottom: 1px solid var(--border); }
+.fx-match:last-child { border-bottom: none; }
 
 .fx-team { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .fx-team.home { justify-content: flex-end; text-align: right; }
@@ -2036,3 +2036,44 @@ div.dataTables_wrapper .dataTables_paginate .paginate_button:hover {
 .fs-ok    { background: #f1f5f9; color: var(--text); }
 .fs-good  { background: #dcfce7; color: #15803d; }
 .fs-cameo { opacity: .45; }
+
+/* ── Score predictions (Table & Fixtures) ──────────────────── */
+.fx-pred {
+  margin: -2px 12px 9px;
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+.fx-pred b { color: var(--text); }
+.fx-pred-top { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 3px; }
+.fx-pred-xg { font-variant-numeric: tabular-nums; }
+.fx-prob {
+  display: flex; height: 16px; border-radius: 4px; overflow: hidden;
+  font-size: 0.62rem; font-weight: 700; line-height: 16px; color: #fff;
+}
+.fx-prob span { text-align: center; overflow: hidden; white-space: nowrap; min-width: 0; }
+.fx-prob .h { background: #2563eb; }
+.fx-prob .d { background: #94a3b8; }
+.fx-prob .a { background: #dc2626; }
+.fx-pred-miss { margin-top: 3px; font-size: 0.68rem; color: var(--warning); }
+.fx-pred.done { text-align: center; }
+.fx-pred.done.exact .fx-verdict { color: var(--success); font-weight: 700; }
+.fx-pred.done.hit .fx-verdict   { color: var(--success); }
+.fx-pred.done.miss .fx-verdict  { color: var(--danger); }
+
+.fx-model {
+  margin: 10px 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-base);
+  font-size: 0.75rem;
+  color: var(--text);
+}
+.fx-model.muted { color: var(--muted); }
+.fx-model summary { cursor: pointer; }
+.fx-model p { margin: 8px 0 0; color: var(--muted); line-height: 1.45; }
+.fx-bt { width: 100%; margin-top: 8px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.fx-bt th, .fx-bt td { padding: 3px 6px; border-bottom: 1px solid var(--border); text-align: center; }
+.fx-bt th:first-child, .fx-bt td:first-child { text-align: left; }
+.fx-bt tr.hit td:last-child, .fx-bt tr.exact td:last-child { color: var(--success); font-weight: 700; }
+.fx-bt tr.miss td:last-child { color: var(--danger); }

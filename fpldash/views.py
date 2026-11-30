@@ -14,6 +14,7 @@ from .forecast import get_forecast_data
 from .league import compute_league_table, get_gameweek_fixtures
 from .mini_league import get_mini_league, get_global_captaincy
 from .transfers import get_transfer_suggestions
+from .score_predictor import get_predictions
 from .ml_predictions import get_ml_predicted_scores
 from .recent_form import get_recent_form, form_of
 from .squad_builder import build_squads
@@ -229,6 +230,14 @@ def api_fixtures(request):
             gw = None
         data = get_gameweek_fixtures(get_bootstrap(), get_fixtures(), gw)
         return JsonResponse(data)
+    except Exception as ex:
+        return JsonResponse({"error": str(ex)}, status=500)
+
+
+def api_predictions(request):
+    """Backtested, calibrated score predictions for every fixture."""
+    try:
+        return JsonResponse(get_predictions())
     except Exception as ex:
         return JsonResponse({"error": str(ex)}, status=500)
 

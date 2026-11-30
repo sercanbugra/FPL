@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="https://cdn.datatables.net/1.13.6/css/jquery.dataTables.min.css">
   <link rel="stylesheet" href="https://cdn.datatables.net/buttons/2.4.1/css/buttons.dataTables.min.css">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/twitter-bootstrap/5.3.0/css/bootstrap.min.css">
-  <link rel="stylesheet" href="{% static 'fpldash/style.css' %}?v=28">
+  <link rel="stylesheet" href="{% static 'fpldash/style.css' %}?v=29">
 </head>
 
 <body>
@@ -891,6 +891,88 @@ function ensureLeagueTableLoaded() {
 }
 
 // ── GAMEWEEK FIXTURES ──────────────────────────────────────
+// Score predictions (/api/predictions) load once, beside the fixtures, and are
+// laid over whichever gameweek is shown when they arrive.
+function loadPredictions() {
+  if (!window._predsP) {
+    window._predsErr = null;
+    window._predsP = fetch('/api/predictions')
+      .then(r => r.json())
+      .then(d => { if (d.error) throw new Error(d.error); window._preds = d; return d; })
+      .catch(e => { window._predsP = null; window._predsErr = e.message || String(e); return null; });
+  }
+  return window._predsP;
+}
+
+const pct = x => `${Math.round(x * 100)}%`;
+
+function predictionLine(m) {
+  const P = window._preds;
+  if (!P) return '';
+  if (m.status === 'finished') {
+    const r = P.past[m.id];
+    if (!r) return '';
+    const cls = r.exact_hit ? 'exact' : r.result_hit ? 'hit' : 'miss';
+    const word = r.exact_hit ? 'exact score' : r.result_hit ? 'right result' : 'wrong result';
+    return `<div class="fx-pred done ${cls}" title="Predicted from the weeks before this match only">
+        Model said <b>${r.home_goals}–${r.away_goals}</b> · <span class="fx-verdict">${r.result_hit ? '✓' : '✗'} ${word}</span>
+      </div>`;
+  }
+  const r = P.upcoming[m.id];
+  if (!r) return '';
+  const missing = [
+    r.missing_home.length ? `${m.home.short_name || m.home.name} without ${r.missing_home.join(', ')}` : '',
+    r.missing_away.length ? `${m.away.short_name || m.away.name} without ${r.missing_away.join(', ')}` : '',
+  ].filter(Boolean).join(' · ');
+  return `
+    <div class="fx-pred">
+      <div class="fx-pred-top">
+        <span>Prediction <b>${r.home_goals}–${r.away_goals}</b></span>
+        <span class="fx-pred-xg" title="Expected goals after calibration">xG ${r.xg_home.toFixed(2)} – ${r.xg_away.toFixed(2)}</span>
+      </div>
+      <div class="fx-prob" role="img" aria-label="Home win ${pct(r.p_home)}, draw ${pct(r.p_draw)}, away win ${pct(r.p_away)}">
+        <span class="h" style="width:${r.p_home * 100}%">${pct(r.p_home)}</span>
+        <span class="d" style="width:${r.p_draw * 100}%">${pct(r.p_draw)}</span>
+        <span class="a" style="width:${r.p_away * 100}%">${pct(r.p_away)}</span>
+      </div>
+      ${missing ? `<div class="fx-pred-miss">${missing}</div>` : ''}
+    </div>`;
+}
+
+function modelPanel() {
+  const P = window._preds;
+  if (!P) {
+    return window._predsErr
+      ? `<div class="fx-model muted">Score predictions unavailable: ${window._predsErr}</div>`
+      : '<div class="fx-model muted">Backtesting score predictions…</div>';
+  }
+  const bt = P.backtest, c = P.calibration, m = bt.metrics;
+  if (!bt.gameweek || !m.matches) return '';
+  const rows = bt.matches.map(x => `
+      <tr class="${x.exact_hit ? 'exact' : x.result_hit ? 'hit' : 'miss'}">
+        <td>${x.home} – ${x.away}</td><td>${x.pred}</td><td>${x.actual}</td>
+        <td>${x.exact_hit ? '✓✓' : x.result_hit ? '✓' : '✗'}</td>
+      </tr>`).join('');
+  const b = c.before, a = c.after;
+  const scale = k => (k >= 1 ? '+' : '−') + Math.abs(Math.round((k - 1) * 100)) + '%';
+  return `
+    <details class="fx-model">
+      <summary>
+        <b>Model check, GW${bt.gameweek}:</b> ${m.result_hits}/${m.matches} results right,
+        ${m.exact_hits} exact, avg goal error ${m.goal_error}
+      </summary>
+      <p>Each played week is first predicted only from the weeks before it, then compared with the real scores.
+        A team's attack and defence come from its players' summed xG in every match, blended with real goals and weighted towards recent weeks.</p>
+      <table class="fx-bt"><thead><tr><th>GW${bt.gameweek}</th><th>Pred</th><th>Actual</th><th></th></tr></thead><tbody>${rows}</tbody></table>
+      <p><b>Calibration on GW${c.window.join(', GW')}</b> (${b.matches} matches):
+        xG weight ${Math.round(c.alpha * 100)}% (real goals ${Math.round((1 - c.alpha) * 100)}%), home goals ${scale(c.k_home)},
+        away goals ${scale(c.k_away)}${c.draw_margin ? `, a draw is called when the win chances are within ${pct(c.draw_margin)}` : ''}.
+        Results right ${b.result_hits} → ${a.result_hits}, exact scores ${b.exact_hits} → ${a.exact_hits}
+        (on the same weeks, so somewhat optimistic).
+        Upcoming matches use the calibrated model; the next GW also accounts for injured or suspended attackers.</p>
+    </details>`;
+}
+
 function fixtureRow(m) {
   const ko = m.kickoff_time ? new Date(m.kickoff_time) : null;
   const mid = m.status === 'upcoming'
@@ -900,6 +982,7 @@ function fixtureRow(m) {
     ? `<span class="fx-status live">LIVE ${m.minutes}'</span>`
     : m.status === 'finished' ? '<span class="fx-status">FT</span>' : '';
   return `
+   <div class="fx-match">
     <div class="fx-row">
       <div class="fx-team home">
         <span class="fx-name">${m.home.name || ''}</span>
@@ -910,7 +993,33 @@ function fixtureRow(m) {
         <img src="${m.away.badge || ''}" alt="" onerror="this.style.visibility='hidden'">
         <span class="fx-name">${m.away.name || ''}</span>
       </div>
-    </div>`;
+    </div>
+    ${predictionLine(m)}
+   </div>`;
+}
+
+function renderFixtures(data) {
+  const wrap = document.getElementById('fixtures-wrap');
+  if (!data.fixtures.length) {
+    wrap.innerHTML = '<p class="text-muted small p-3">No fixtures scheduled for this gameweek.</p>';
+    return;
+  }
+  // Group by local kickoff date
+  const groups = new Map();
+  data.fixtures.forEach(m => {
+    const day = m.kickoff_time
+      ? new Date(m.kickoff_time).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })
+      : 'Date TBC';
+    if (!groups.has(day)) groups.set(day, []);
+    groups.get(day).push(m);
+  });
+  const wasOpen = !!wrap.querySelector('details.fx-model[open]');
+  wrap.innerHTML = modelPanel() + [...groups].map(([day, list]) => `
+    <div class="fx-day">
+      <div class="fx-day-hdr">${day}</div>
+      ${list.map(fixtureRow).join('')}
+    </div>`).join('');
+  if (wasOpen) wrap.querySelector('details.fx-model')?.setAttribute('open', '');
 }
 
 async function loadFixtures(gw) {
@@ -918,6 +1027,7 @@ async function loadFixtures(gw) {
   window._fixturesLoaded = true;
   wrap.innerHTML = '<div class="spinner"><div class="spin"></div> Loading fixtures…</div>';
   try {
+    loadPredictions();
     const url  = gw ? `/api/fixtures?gw=${encodeURIComponent(gw)}` : '/api/fixtures';
     const res  = await fetch(url);
     const data = await res.json();
@@ -931,24 +1041,13 @@ async function loadFixtures(gw) {
       ? `Deadline: ${new Date(data.deadline_time).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`
       : '';
 
-    if (!data.fixtures.length) {
-      wrap.innerHTML = '<p class="text-muted small p-3">No fixtures scheduled for this gameweek.</p>';
-      return;
+    window._fxData = data;
+    renderFixtures(data);
+    if (!window._preds) {
+      loadPredictions().then(() => {
+        if (window._fxData === data) renderFixtures(data);  // still on this GW
+      });
     }
-    // Group by local kickoff date
-    const groups = new Map();
-    data.fixtures.forEach(m => {
-      const day = m.kickoff_time
-        ? new Date(m.kickoff_time).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })
-        : 'Date TBC';
-      if (!groups.has(day)) groups.set(day, []);
-      groups.get(day).push(m);
-    });
-    wrap.innerHTML = [...groups].map(([day, list]) => `
-      <div class="fx-day">
-        <div class="fx-day-hdr">${day}</div>
-        ${list.map(fixtureRow).join('')}
-      </div>`).join('');
   } catch (e) {
     window._fixturesLoaded = false;
     wrap.innerHTML = `<p class="text-danger small p-3">Failed to load fixtures: ${e.message || e}</p>`;

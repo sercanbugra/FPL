@@ -28,11 +28,8 @@ player as factor 1, active.
 import threading
 import time
 
-import requests
+from .cache import get_bootstrap, get_fixtures, get_event_live
 
-from .cache import get_bootstrap, get_fixtures
-
-API = "https://fantasy.premierleague.com/api"
 WINDOW = 4
 MIN_GWS = 2
 RECENCY_WEIGHTS = (1.0, 0.75, 0.5, 0.35)  # most recent GW first
@@ -46,7 +43,6 @@ ACTIVE_RECENT_MINUTES = 60
 _TTL = 1800
 
 _lock = threading.Lock()
-_live_cache: dict = {}   # gw -> {pid: (minutes, points)}, finished GWs only
 _result_cache: dict = {}
 
 NEUTRAL = {"factor": 1.0, "active": True, "points": [], "minutes": [], "blanks": 0}
@@ -106,16 +102,8 @@ def compute_form(live_by_gw: dict, played: dict, player_team: dict) -> dict:
 
 
 def _live(gw: int) -> dict:
-    with _lock:
-        if gw in _live_cache:
-            return _live_cache[gw]
-    r = requests.get(f"{API}/event/{gw}/live/", timeout=20)
-    r.raise_for_status()
-    data = {el["id"]: (int(el["stats"].get("minutes") or 0), int(el["stats"].get("total_points") or 0))
-            for el in r.json().get("elements", [])}
-    with _lock:
-        _live_cache[gw] = data
-    return data
+    return {el["id"]: (int(el["stats"].get("minutes") or 0), int(el["stats"].get("total_points") or 0))
+            for el in get_event_live(gw).get("elements", [])}
 
 
 def get_recent_form() -> dict:
