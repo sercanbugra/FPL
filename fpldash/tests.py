@@ -696,3 +696,72 @@ class ScorePredictorTests(TestCase):
         with patch("fpldash.views.get_predictions", return_value=canned):
             resp = Client().get("/api/predictions")
         self.assertEqual(resp.json(), canned)
+
+
+class H2HTests(TestCase):
+    @staticmethod
+    def _league():
+        """4 managers, 3 played GWs + 1 upcoming. A (1) scores big but draws tough pairings."""
+        def match(mid, gw, a, ap, b, bp, played=True):
+            res = (lambda x, y: (int(x > y), int(x == y), int(x < y))) if played else (lambda x, y: (0, 0, 0))
+            w1, d1, l1 = res(ap, bp)
+            w2, d2, l2 = res(bp, ap)
+            return {"id": mid, "event": gw, "is_bye": False,
+                    "entry_1_entry": a, "entry_1_points": ap, "entry_1_win": w1, "entry_1_draw": d1, "entry_1_loss": l1,
+                    "entry_2_entry": b, "entry_2_points": bp, "entry_2_win": w2, "entry_2_draw": d2, "entry_2_loss": l2}
+        matches = [
+            match(1, 1, 1, 80, 2, 90), match(2, 1, 3, 40, 4, 30),
+            match(3, 2, 1, 70, 3, 75), match(4, 2, 2, 50, 4, 20),
+            match(5, 3, 1, 60, 4, 65), match(6, 3, 2, 55, 3, 45),
+            match(7, 4, 1, 0, 2, 0, played=False), match(8, 4, 3, 0, 4, 0, played=False),
+        ]
+        rec = {1: (0, 0, 3), 2: (3, 0, 0), 3: (2, 0, 1), 4: (1, 0, 2)}
+        pf = {1: 210, 2: 195, 3: 160, 4: 115}
+        order = [2, 3, 4, 1]
+        standings = [{"entry": e, "entry_name": f"T{e}", "player_name": f"P{e}", "rank": order.index(e) + 1,
+                      "matches_won": rec[e][0], "matches_drawn": rec[e][1], "matches_lost": rec[e][2],
+                      "total": rec[e][0] * 3 + rec[e][1], "points_for": pf[e]} for e in order]
+        return {"id": 9, "name": "Test H2H"}, standings, matches
+
+    def test_table_form_and_points_against(self):
+        from fpldash.h2h import build_h2h
+        d = build_h2h(*self._league(), my_entry=1)
+        t = {r["entry"]: r for r in d["table"]}
+        self.assertEqual(t[1]["form"], ["L", "L", "L"])
+        self.assertEqual(t[1]["points_against"], 90 + 75 + 65)
+        self.assertEqual(t[2]["best_streak"], 3)
+        self.assertEqual(t[2]["streak"], {"result": "W", "length": 3})
+
+    def test_allplay_luck_finds_the_unlucky_high_scorer(self):
+        from fpldash.h2h import build_h2h
+        d = build_h2h(*self._league(), my_entry=1)
+        t = {r["entry"]: r for r in d["table"]}
+        # T1 outscored 2 of 3 rivals every week (but lost to the third) -> 2 all-play wins, 0 real
+        self.assertAlmostEqual(t[1]["expected_wins"], round(2 / 3 + 2 / 3 + 2 / 3, 1))
+        self.assertLess(t[1]["luck"], -1.5)
+        stats = {s["key"]: s for s in d["stats"]}
+        self.assertEqual(stats["unlucky"]["entry"], 1)
+        self.assertEqual(stats["robbed"]["entry"], 1)
+        self.assertEqual(stats["robbed"]["value"], 80)
+        self.assertEqual(stats["thrash"]["value"], 30)  # 50-20
+        self.assertEqual(stats["streak"]["entry"], 2)
+        self.assertIn("still going", stats["streak"]["detail"])
+
+    def test_next_match_and_latest_results(self):
+        from fpldash.h2h import build_h2h
+        d = build_h2h(*self._league(), my_entry=1)
+        self.assertEqual(d["latest_gw"], 3)
+        self.assertEqual(len(d["latest"]), 2)
+        self.assertEqual(d["next"]["gameweek"], 4)
+        self.assertEqual(d["next"]["opponent"], 2)
+        self.assertEqual(d["next"]["meetings"], [{"gw": 1, "mine": 80, "theirs": 90}])
+        self.assertIsNone(build_h2h(*self._league(), my_entry=999)["next"])
+
+    @override_settings(SECURE_SSL_REDIRECT=False)
+    def test_api_h2h(self):
+        self.assertEqual(Client().get("/api/h2h", {"id": "x"}).status_code, 400)
+        canned = {"league": {}, "table": [], "stats": []}
+        with patch("fpldash.views.get_h2h", return_value=canned) as mock_get:
+            resp = Client().get("/api/h2h", {"id": "5", "entry": "7"})
+        mock_get.assert_called_once_with(5, 7)
+        self.assertEqual(resp.json(), canned)

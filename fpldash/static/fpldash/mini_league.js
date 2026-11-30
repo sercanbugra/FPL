@@ -619,6 +619,133 @@
     });
   }
 
+  // ── HEAD-TO-HEAD LEAGUE ──
+  let H2H = null;
+
+  function h2hTeam(entry) {
+    const r = H2H.table.find(x => x.entry === entry);
+    const me = entry === H2H.my_entry ? ' me' : '';
+    const color = colorOf[entry] || '#94a3b8';
+    return `<span class="ml-dot" style="background:${color}"></span><span class="ml-team${me}">${esc(r ? r.team : '?')}</span>`;
+  }
+
+  function h2hValue(el, s) {
+    if (s.key === 'lucky' || s.key === 'unlucky') {
+      const sign = s.value > 0 ? '+' : s.value < 0 ? '−' : '';
+      countUp(el, Math.abs(s.value), { prefix: sign, suffix: ' wins', decimals: 1 });
+    } else {
+      countUp(el, s.value, { suffix: s.unit === 'wins' ? ' wins' : ' pts' });
+    }
+  }
+
+  function h2hNext() {
+    const n = H2H.next;
+    if (!n) return '';
+    const opp = H2H.table.find(r => r.entry === n.opponent) || {};
+    const me = H2H.table.find(r => r.entry === H2H.my_entry) || {};
+    const met = n.meetings.length
+      ? n.meetings.map(m => {
+          const res = m.mine > m.theirs ? 'W' : m.mine < m.theirs ? 'L' : 'D';
+          return `<span class="form-pill form-${res}" title="GW${m.gw}">${res}</span> GW${m.gw} ${m.mine}–${m.theirs}`;
+        }).join(' · ')
+      : 'First meeting this season';
+    const pills = f => (f || []).map(x => `<span class="form-pill form-${x}">${x}</span>`).join('');
+    return `
+      <div class="h2h-next">
+        <div class="h2h-next-kicker">Your next match · GW${n.gameweek}</div>
+        <div class="h2h-next-vs">
+          <div class="h2h-next-side">
+            <div class="h2h-next-team">${esc(me.team)}</div>
+            <div class="h2h-next-meta">#${me.rank} · ${pills(me.form)}</div>
+            <div class="h2h-next-avg"><b>${n.my_avg5 ?? '–'}</b> avg last 5</div>
+          </div>
+          <div class="h2h-next-x">vs</div>
+          <div class="h2h-next-side">
+            <div class="h2h-next-team">${esc(opp.team)}</div>
+            <div class="h2h-next-meta">#${opp.rank} · ${pills(opp.form)}</div>
+            <div class="h2h-next-avg"><b>${n.their_avg5 ?? '–'}</b> avg last 5</div>
+          </div>
+        </div>
+        <div class="h2h-next-met">${met}</div>
+      </div>`;
+  }
+
+  function renderH2H() {
+    const box = document.getElementById('ml-h2h-root');
+    document.getElementById('ml-h2h-name').textContent = H2H.league.name ? `· ${H2H.league.name}` : '';
+    if (!H2H.table.length) { box.innerHTML = '<p class="text-muted small">No H2H matches yet.</p>'; return; }
+
+    const cards = H2H.stats.map((s, i) => `
+      <div class="ml-record theme-${s.key}${s.entry === H2H.my_entry ? ' is-me' : ''}" style="animation-delay:${i * 90}ms">
+        <div class="ml-record-emoji">${s.emoji}</div>
+        <div class="ml-record-title">${esc(s.title)}</div>
+        <div class="ml-record-value" data-i="${i}"></div>
+        <div class="ml-record-team">${h2hTeam(s.entry)}</div>
+        <div class="ml-record-detail">${esc(s.detail)}</div>
+      </div>`).join('');
+
+    const luckCell = r => {
+      const cls = r.luck >= 1 ? 'pos' : r.luck <= -1 ? 'neg' : '';
+      const sign = r.luck > 0 ? '+' : r.luck < 0 ? '−' : '';
+      return `<span class="h2h-luck ${cls}" title="${r.won} wins vs ${r.expected_wins} all-play wins">${sign}${Math.abs(r.luck).toFixed(1)}</span>`;
+    };
+    const rows = H2H.table.map(r => `
+      <tr class="${r.entry === H2H.my_entry ? 'me' : ''}">
+        <td>${r.rank}</td>
+        <td class="h2h-team">${h2hTeam(r.entry)}<small>${esc(r.player)}</small></td>
+        <td>${r.won}</td><td>${r.drawn}</td><td>${r.lost}</td>
+        <td>${r.points_for}</td><td>${r.points_against}</td>
+        <td class="h2h-form">${r.form.map(x => `<span class="form-pill form-${x}">${x}</span>`).join('')}</td>
+        <td>${luckCell(r)}</td><td>#${r.allplay_rank}</td>
+        <td><b>${r.points}</b></td>
+      </tr>`).join('');
+
+    const latest = H2H.latest.map(m => {
+      const hw = m.home_points > m.away_points, aw = m.away_points > m.home_points;
+      return `
+        <div class="h2h-res">
+          <span class="h2h-res-team home${hw ? ' won' : ''}">${h2hTeam(m.home)}</span>
+          <span class="h2h-res-score">${m.home_points} – ${m.away_points}</span>
+          <span class="h2h-res-team${aw ? ' won' : ''}">${h2hTeam(m.away)}</span>
+        </div>`;
+    }).join('');
+
+    box.innerHTML = `
+      <div class="ml-records" id="ml-h2h-cards">${cards}</div>
+      ${h2hNext()}
+      <div class="h2h-grid">
+        <div class="h2h-table-wrap">
+          <table class="h2h-table">
+            <thead><tr><th>#</th><th>Team</th><th>W</th><th>D</th><th>L</th><th title="Points scored">PF</th>
+              <th title="Points conceded">PA</th><th>Last 5</th><th title="Real wins minus all-play wins">Luck</th>
+              <th title="Position if every week's score played everyone">All-play</th><th>Pts</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>
+        ${latest ? `<div class="h2h-latest"><h4>GW${H2H.latest_gw} results</h4>${latest}</div>` : ''}
+      </div>`;
+
+    const grid = document.getElementById('ml-h2h-cards');
+    onVisible(grid, () => {
+      grid.classList.add('in');
+      grid.querySelectorAll('.ml-record-value').forEach(el => h2hValue(el, H2H.stats[parseInt(el.dataset.i, 10)]));
+    });
+  }
+
+  async function loadH2H() {
+    const box = document.getElementById('ml-h2h-root');
+    const saved = localStorage.getItem('fplTeamId') || '';
+    try {
+      const res = await fetch('/api/h2h' + (saved ? `?entry=${encodeURIComponent(saved)}` : ''));
+      const data = await res.json();
+      if (data.error) throw new Error(data.error);
+      H2H = data;
+      renderH2H();
+    } catch (e) {
+      box.innerHTML = `<p class="text-danger small">Failed to load head-to-head: ${esc(e.message || e)}</p>`;
+    }
+  }
+
   // ── GW SELECTION ──
   function selectGw(idx) {
     gwIdx = Math.max(0, Math.min(idx, ML.gameweeks.length - 1));
@@ -668,6 +795,7 @@
       onVisible(document.getElementById('ml-ranges').closest('.ml-section'), renderRanges);
       renderChips();
       renderRecords();
+      loadH2H();
     } catch (e) {
       loaded = false;
       status.innerHTML = `<p class="text-danger small p-3">Failed to load mini-league: ${esc(e.message || e)}</p>`;

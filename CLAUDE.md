@@ -24,7 +24,8 @@ PRs to `main`. Keep both green.
 Config comes from env vars, loaded from `.env` via `python-dotenv`:
 `SECRET_KEY`, `DEBUG`, `ALLOWED_HOSTS` (comma-separated), `FPL_TEAM_ID`
 (the default manager ID shown in My Squad), `FPL_LEAGUE_ID` (the classic league
-shown in the Mini League tab, default `659612`), and `TWITTER_BEARER_TOKEN` (optional;
+shown in the Mini League tab, default `659612`), `FPL_H2H_LEAGUE_ID` (the H2H league
+in the Mini League tab's head-to-head section, default `659627`), and `TWITTER_BEARER_TOKEN` (optional;
 when set, price-change tweets come from the official X API instead of the scraping
 fallbacks).
 
@@ -106,6 +107,12 @@ so cold starts refetch everything.
    takes ~30–45 s. It runs once per GW in a background thread (picks lock at the
    deadline), and the endpoint returns `{"status": "pending"}` until it's done, so the
    frontend polls.
+   `fpldash/h2h.py` (`/api/h2h?id=&entry=`) adds the head-to-head section. It reads the
+   H2H league standings plus every page of `leagues-h2h-matches`, which holds the whole
+   season's fixtures; a match counts once FPL has set its win/draw/loss flags. The pure
+   `build_h2h` derives points against, form, streaks, "luck" (real wins minus all-play
+   wins), five headline stat cards, the latest GW's results and the manager's next
+   opponent.
 7. `fpldash/transfers.py` suggests up to 5 transfers for a manager (`/api/transfers?id=`).
    Each player's xPts over the next 3 GWs is ML predicted score × FDR factor ×
    chance of playing. A swap's gain is the change in `squad_value()`: the best
@@ -136,7 +143,7 @@ so cold starts refetch everything.
    - Transfers (`/api/transfers`, for the team ID saved in My Squad)
    - Table & Fixtures (`/api/table` beside `/api/fixtures?gw=`, with `/api/predictions`
      laid over each fixture)
-   - Mini League (`/api/mini-league` plus `/api/captaincy`), an animated report
+   - Mini League (`/api/mini-league` plus `/api/captaincy` and `/api/h2h`), an animated report
 
    A right rail (Price Changes / Smart Picks) shows only alongside Player Stats. Tabs
    other than Player Stats load lazily on first open via `ensure*Loaded()` hooks in

@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="https://cdn.datatables.net/1.13.6/css/jquery.dataTables.min.css">
   <link rel="stylesheet" href="https://cdn.datatables.net/buttons/2.4.1/css/buttons.dataTables.min.css">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/twitter-bootstrap/5.3.0/css/bootstrap.min.css">
-  <link rel="stylesheet" href="{% static 'fpldash/style.css' %}?v=29">
+  <link rel="stylesheet" href="{% static 'fpldash/style.css' %}?v=30">
 </head>
 
 <body>
@@ -262,6 +262,13 @@
                 <div class="ml-records" id="ml-records"></div>
               </section>
 
+              <section class="ml-section" id="ml-h2h">
+                <h3 class="ml-h">Head-to-head <span class="ml-h2h-league" id="ml-h2h-name"></span></h3>
+                <p class="ml-note">Your H2H league: one opponent a week, 3 points for a win. "Luck" compares real wins with
+                  all-play wins, i.e. how many you'd have if each week's score played every rival at once.</p>
+                <div id="ml-h2h-root"><div class="spinner"><div class="spin"></div> Loading head-to-head…</div></div>
+              </section>
+
             </div>
           </div>
         </div>
@@ -326,7 +333,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/twitter-bootstrap/5.3.0/js/bootstrap.bundle.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 <script src="{% static 'fpldash/polygon.js' %}?v=6"></script>
-<script src="{% static 'fpldash/mini_league.js' %}?v=4"></script>
+<script src="{% static 'fpldash/mini_league.js' %}?v=5"></script>
 <script src="{% static 'fpldash/transfers.js' %}?v=2"></script>
 
 <script>

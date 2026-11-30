@@ -15,12 +15,14 @@ from .league import compute_league_table, get_gameweek_fixtures
 from .mini_league import get_mini_league, get_global_captaincy
 from .transfers import get_transfer_suggestions
 from .score_predictor import get_predictions
+from .h2h import get_h2h
 from .ml_predictions import get_ml_predicted_scores
 from .recent_form import get_recent_form, form_of
 from .squad_builder import build_squads
 
 TEAM_ID = os.getenv("FPL_TEAM_ID", "5521358")
 LEAGUE_ID = os.getenv("FPL_LEAGUE_ID", "659612")
+H2H_LEAGUE_ID = os.getenv("FPL_H2H_LEAGUE_ID", "659627")
 
 # ---------- Helpers ----------
 
@@ -230,6 +232,20 @@ def api_fixtures(request):
             gw = None
         data = get_gameweek_fixtures(get_bootstrap(), get_fixtures(), gw)
         return JsonResponse(data)
+    except Exception as ex:
+        return JsonResponse({"error": str(ex)}, status=500)
+
+
+def api_h2h(request):
+    """Head-to-head league report (?id=, default FPL_H2H_LEAGUE_ID; ?entry= highlights a manager)."""
+    try:
+        try:
+            league_id = int(request.GET.get("id") or H2H_LEAGUE_ID)
+            entry = request.GET.get("entry") or TEAM_ID
+            entry = int(entry) if str(entry).isdigit() else None
+        except ValueError:
+            return JsonResponse({"error": "League id must be a number"}, status=400)
+        return JsonResponse(get_h2h(league_id, entry))
     except Exception as ex:
         return JsonResponse({"error": str(ex)}, status=500)
 
