@@ -21,6 +21,8 @@ CI (`.github/workflows/ci.yml`, Python 3.11) runs `manage.py check --deploy` and
 `manage.py test` with `DEBUG=False` on pushes to `main`, `feature/**`, `fix/**` and on
 PRs to `main`. Keep both green. Locally, `check --deploy` fails with W009 unless
 `SECRET_KEY` is a long random value, so a short dummy key is only good for `test`.
+On this Windows checkout the venv is `.venv/`, so tests run as
+`DEBUG=False SECRET_KEY=x .venv/Scripts/python.exe manage.py test` (Git Bash).
 
 Config comes from env vars, loaded from `.env` via `python-dotenv`:
 `SECRET_KEY`, `DEBUG`, `ALLOWED_HOSTS` (comma-separated), `FPL_TEAM_ID`
@@ -46,8 +48,8 @@ This is a single-app Django project: `fplsite` (settings/urls/wsgi) wraps one ap
 There is no database-backed domain model. `db.sqlite3` only holds Django's
 built-in tables (admin/auth/sessions). All FPL data is fetched live from the
 official FPL API and never persisted. Instead, each module keeps its own in-process,
-lock-guarded cache (30-min TTL by default; `mini_league.py` also keeps finished-GW data
-permanently). Every gunicorn worker has its own copy, and Fly.io stops idle machines,
+lock-guarded cache (30-min TTL by default; `cache.get_event_live()` and `mini_league.py`
+keep finished-GW data permanently). Every gunicorn worker has its own copy, and Fly.io stops idle machines,
 so cold starts refetch everything.
 
 **Data flow**, request → response:
